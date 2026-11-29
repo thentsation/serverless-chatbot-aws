@@ -14,3 +14,8 @@ variable "region" {
   type        = string
 
 }
+variable "orchestrator_runtime" {
+  description = "The version of the orchestrator in the image: python (app.py) or telvax (telvax/)."
+  type        = string
+  default     = "python"
+}

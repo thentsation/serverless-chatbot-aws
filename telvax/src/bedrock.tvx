@@ -1,0 +1,155 @@
+# Bedrock: the request body of each model family (Claude, Nova, Titan), the text of its answer, and InvokeModel.
+from std.json import Value
+from config import bedrock_model, bedrock_region
+from signed import post_signed
+
+type Message:
+    role: Text
+    content: Text
+
+type Part:
+    text: Text
+
+type Turn:
+    role: Text
+    content: List[Part]
+
+type ClaudeBody:
+    anthropic_version: Text
+    max_tokens: Int
+    temperature: Float
+    messages: List[Turn]
+
+type ClaudeBodyWithSystem:
+    anthropic_version: Text
+    max_tokens: Int
+    temperature: Float
+    messages: List[Turn]
+    system: Text
+
+type NovaConfig:
+    max_new_tokens: Int
+    temperature: Float
+    top_p: Float
+
+type NovaBody:
+    messages: List[Turn]
+    inferenceConfig: NovaConfig
+
+type NovaBodyWithSystem:
+    messages: List[Turn]
+    inferenceConfig: NovaConfig
+    system: List[Part]
+
+type TitanConfig:
+    maxTokenCount: Int
+    temperature: Float
+    topP: Float
+    stopSequences: List[Text]
+
+type TitanBody:
+    inputText: Text
+    textGenerationConfig: TitanConfig
+
+fn is_claude(model: Text) -> Bool:
+    std.text.lowercase(model).contains("anthropic")
+
+fn is_nova(model: Text) -> Bool:
+    std.text.lowercase(model).contains("amazon.nova")
+
+fn is_titan(model: Text) -> Bool:
+    std.text.lowercase(model).contains("amazon.titan")
+
+# The JSON body of InvokeModel for `model`, as _bedrock_request_body. A model of another family is an error.
+fn request_body(model: Text, messages: List[Message]) -> Result[Text, Text]:
+    if is_claude(model) or is_nova(model):
+        var conversation: List[Turn] = []
+        var system = ""
+        for m in messages:
+            if m.role == "system":
+                system = m.content
+            else:
+                conversation.push(Turn(role: m.role, content: [Part(text: m.content)]))
+        if is_claude(model):
+            if system.is_empty():
+                return Ok(std.json.stringify(ClaudeBody(anthropic_version: "bedrock-2023-05-31", max_tokens: 4000, temperature: 0.4, messages: conversation)))
+            return Ok(std.json.stringify(ClaudeBodyWithSystem(anthropic_version: "bedrock-2023-05-31", max_tokens: 4000, temperature: 0.4, messages: conversation, system: system)))
+        let config = NovaConfig(max_new_tokens: 4000, temperature: 0.4, top_p: 0.9)
+        if system.is_empty():
+            return Ok(std.json.stringify(NovaBody(messages: conversation, inferenceConfig: config)))
+        return Ok(std.json.stringify(NovaBodyWithSystem(messages: conversation, inferenceConfig: config, system: [Part(text: system)])))
+    if is_titan(model):
+        var prompt = ""
+        for m in messages:
+            if m.role == "system":
+                prompt = prompt + f"System: {m.content}\n\n"
+            elif m.role == "user":
+                prompt = prompt + f"Human: {m.content}\n\n"
+            elif m.role == "assistant":
+                prompt = prompt + f"Assistant: {m.content}\n\n"
+        prompt = prompt + "Assistant:"
+        let config = TitanConfig(maxTokenCount: 4000, temperature: 0.4, topP: 0.9, stopSequences: ["Human:", "System:"])
+        return Ok(std.json.stringify(TitanBody(inputText: prompt, textGenerationConfig: config)))
+    Err(f"Modelo não suportado: {model}")
+
+fn text_at(v: Value?, key: Text) -> Text?:
+    match v:
+        case Some(x):
+            match x.get(key):
+                case Some(t):
+                    t.as_text()
+                case None:
+                    None
+        case None:
+            None
+
+fn first(v: Value?) -> Value?:
+    match v:
+        case Some(x):
+            x.at(0)
+        case None:
+            None
+
+# The text of an answer of `model`, as _bedrock_response_text; None when the answer has none.
+fn response_text(model: Text, body: Value) -> Text?:
+    if is_claude(model):
+        return text_at(first(body.get("content")), "text")
+    if is_nova(model):
+        match body.get("output"):
+            case Some(output):
+                match output.get("message"):
+                    case Some(message):
+                        return text_at(first(message.get("content")), "text")
+                    case None:
+                        return None
+            case None:
+                return None
+    if is_titan(model):
+        match text_at(first(body.get("results")), "outputText"):
+            case Some(t):
+                return Some(std.text.trim(t))
+            case None:
+                return None
+    None
+
+# InvokeModel: the body of the answer, or an error with the status and what Bedrock said.
+fn invoke(model: Text, body: Text) -> Result[Value, Text]:
+    let region = bedrock_region()
+    let resp = post_signed(f"bedrock-runtime.{region}.amazonaws.com", f"/model/{model}/invoke", body, "bedrock", region)?
+    let text = resp.text()?
+    if not resp.ok():
+        return Err(f"Bedrock answered {resp.status()}: {text}")
+    std.json.parse(text)
+
+fn reply_of(model: Text, messages: List[Message]) -> Result[Text, Text]:
+    let answer = invoke(model, request_body(model, messages)?)?
+    Ok(response_text(model, answer).unwrap_or("Desculpe, não consegui gerar uma resposta."))
+
+# call_bedrock: the reply, or a message for the user when anything fails (it never fails itself).
+fn call_bedrock(messages: List[Message]) -> Text:
+    match reply_of(bedrock_model(), messages):
+        case Ok(reply):
+            reply
+        case Err(e):
+            std.log.error(f"Erro ao chamar Bedrock: {e}")
+            f"Erro ao processar sua solicitação: {e}"

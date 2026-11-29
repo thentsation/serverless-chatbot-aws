@@ -2,14 +2,15 @@
 
 set -euo pipefail
 
-if [[ $# -ne 3 ]]; then
-  echo "Uso: $0 <REPO_URL> <IMAGE_NAME> <REGION>"
+if [[ $# -lt 3 || $# -gt 4 ]]; then
+  echo "Uso: $0 <REPO_URL> <IMAGE_NAME> <REGION> [python|telvax]"
   exit 1
 fi
 
 REPO_URL="$1"
 IMAGE_NAME="$2"
 REGION="$3"
+RUNTIME="${4:-python}"
 
 cd "$(dirname "$0")"
 
@@ -17,8 +18,13 @@ cd "$(dirname "$0")"
 DOCKER_CONFIG_DIR="/tmp/docker-config"
 mkdir -p "$DOCKER_CONFIG_DIR"
 
-echo "Construindo a imagem Docker..."
-docker build -t "$IMAGE_NAME:latest" .
+echo "Construindo a imagem Docker ($RUNTIME)..."
+if [[ "$RUNTIME" == "telvax" ]]; then
+  # A versão em Telvax (telvax/ na raiz do repositório), com o Lambda Web Adapter.
+  docker build -f telvax.Dockerfile -t "$IMAGE_NAME:latest" ../../..
+else
+  docker build -t "$IMAGE_NAME:latest" .
+fi
 
 echo "Marcando a imagem com o repositório ECR..."
 docker tag "$IMAGE_NAME:latest" "$REPO_URL:latest"

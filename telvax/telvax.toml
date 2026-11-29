@@ -1,0 +1,9 @@
+[package]
+name = "chatbot_orchestrator"
+version = "0.1.0"
+edition = "2026"
+description = "The orchestrator Lambda of serverless-chatbot-aws in Telvax: the chat history from AppSync, Bedrock, and the answer saved back"
+entry = "src/main.tvx"
+
+[dependencies]
+aws = "^0.1"

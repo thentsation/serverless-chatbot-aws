@@ -1,0 +1,88 @@
+# infra/lambdas/orchestrator/app.py: the AppSync resolver of a new message. The AWS Lambda Web Adapter turns each
+# invocation into `POST /events` with the event as its body, and returns the answer of the endpoint to AppSync.
+#   telvax serve src/main.tvx --port 8080      (APPSYNC_URL, APPSYNC_API_KEY, BEDROCK_MODEL, BEDROCK_REGION, AWS_REGION)
+from std.json import Value
+from std.http import Request, Response
+from bedrock import Message, call_bedrock
+from appsync import get_chat_history, save_assistant_message
+
+type Failure:
+    success: Bool
+    error: Text
+
+type Skipped:
+    success: Bool
+    skipped: Bool
+
+type Triggered:
+    success: Bool
+    triggeredSubscription: Bool
+    result: Value?
+
+type AssistantMessage:
+    chatId: Text
+    userId: Text
+    content: Text
+
+type Answered:
+    success: Bool
+    message: Text
+    assistantMessage: AssistantMessage
+
+fn failure(error: Text) -> Text:
+    std.json.stringify(Failure(success: False, error: error))
+
+fn text_of(v: Value, path: List[Text]) -> Text:
+    var at: Value? = Some(v)
+    for key in path:
+        at = at.and_then(x => x.get(key))
+    at.and_then(x => x.as_text()).unwrap_or("")
+
+fn trigger_subscription(event: Value) -> Text:
+    match event.get("assistantMessage"):
+        case Some(m):
+            match save_assistant_message(text_of(m, ["chatId"]), text_of(m, ["content"])):
+                case Ok(result):
+                    std.json.stringify(Triggered(success: True, triggeredSubscription: True, result: result))
+                case Err(e):
+                    std.log.error(f"Erro ao triggerar subscription: {e}")
+                    failure(e)
+        case None:
+            failure("Nenhuma mensagem do assistant fornecida")
+
+fn answer(event: Value) -> Result[Text, Text]:
+    let chat_id = text_of(event, ["arguments", "chatId"])
+    let user_input = text_of(event, ["arguments", "content"])
+    let user_id = text_of(event, ["identity", "sub"])
+    if chat_id.is_empty():
+        return Err("chatId é obrigatório")
+    if user_input.is_empty():
+        return Err("content é obrigatório")
+    if user_id.is_empty():
+        return Err("User ID é obrigatório para autenticação")
+    let history = get_chat_history(chat_id)?
+    history.push(Message(role: "user", content: user_input))
+    let reply = call_bedrock(history)
+    save_assistant_message(chat_id, reply)?
+    Ok(std.json.stringify(Answered(success: True, message: "Resposta do assistente processada com sucesso", assistantMessage: AssistantMessage(chatId: chat_id, userId: user_id, content: reply))))
+
+# handler(event, context): the answer of the function, as JSON text.
+fn handler(event: Value) -> Text:
+    let action = text_of(event, ["action"])
+    if action == "trigger_subscription":
+        return trigger_subscription(event)
+    if action == "skip":
+        return std.json.stringify(Skipped(success: True, skipped: True))
+    match answer(event):
+        case Ok(text):
+            text
+        case Err(e):
+            let message = f"Erro ao processar mensagem: {e}"
+            std.log.error(message)
+            failure(message)
+
+@endpoint(POST, "/events")
+fn events(req: Request) -> Result[Response, Text]:
+    let event: Result[Value, Text] = std.json.parse(req.text()?)
+    let answer = handler(event?)
+    Ok(Response.text(answer).header("content-type", "application/json"))

@@ -1,0 +1,36 @@
+from std.json import Value
+from main import handler
+from fake import setup, answers, json, SENT_BODIES
+
+fn parse(text: Text) -> Value:
+    let v: Result[Value, Text] = std.json.parse(text)
+    v.unwrap()
+
+fn test_handler_trigger_subscription_calls_save_assistant_message():
+    setup([])
+    answers([json(200, "{\"data\": {\"addAssistantMessage\": {\"id\": \"m1\"}}}")])
+    let out = handler(parse("{\"action\": \"trigger_subscription\", \"assistantMessage\": {\"chatId\": \"c1\", \"userId\": \"u1\", \"content\": \"hi\"}}"))
+    assert_eq(out, "{\"success\":true,\"triggeredSubscription\":true,\"result\":{\"id\":\"m1\"}}")
+    assert(SENT_BODIES.get(0).unwrap().contains("\"chatId\":\"c1\""))
+
+fn test_handler_trigger_subscription_without_message():
+    setup([])
+    assert_eq(handler(parse("{\"action\": \"trigger_subscription\"}")), "{\"success\":false,\"error\":\"Nenhuma mensagem do assistant fornecida\"}")
+
+fn test_handler_skip_action():
+    setup([])
+    assert_eq(handler(parse("{\"action\": \"skip\"}")), "{\"success\":true,\"skipped\":true}")
+
+fn test_handler_full_flow():
+    setup([("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE"), ("AWS_SECRET_ACCESS_KEY", "secret")])
+    answers([json(200, "{\"data\": {\"listMessages\": {\"items\": []}}}"), json(200, "{\"output\": {\"message\": {\"content\": [{\"text\": \"oi\"}]}}}"), json(200, "{\"data\": {\"addAssistantMessage\": {\"id\": \"m1\"}}}")])
+    let out = handler(parse("{\"arguments\": {\"chatId\": \"c1\", \"content\": \"hi\"}, \"identity\": {\"sub\": \"u1\"}}"))
+    assert_eq(out, "{\"success\":true,\"message\":\"Resposta do assistente processada com sucesso\",\"assistantMessage\":{\"chatId\":\"c1\",\"userId\":\"u1\",\"content\":\"oi\"}}")
+    # The answer was saved with the reply of the model.
+    assert(SENT_BODIES.get(2).unwrap().contains("\"content\":\"oi\""))
+
+fn test_handler_missing_fields_are_errors():
+    setup([])
+    assert_eq(handler(parse("{\"arguments\": {\"content\": \"hi\"}, \"identity\": {\"sub\": \"u1\"}}")), "{\"success\":false,\"error\":\"Erro ao processar mensagem: chatId é obrigatório\"}")
+    assert_eq(handler(parse("{\"arguments\": {\"chatId\": \"c1\"}, \"identity\": {\"sub\": \"u1\"}}")), "{\"success\":false,\"error\":\"Erro ao processar mensagem: content é obrigatório\"}")
+    assert_eq(handler(parse("{\"arguments\": {\"chatId\": \"c1\", \"content\": \"hi\"}}")), "{\"success\":false,\"error\":\"Erro ao processar mensagem: User ID é obrigatório para autenticação\"}")

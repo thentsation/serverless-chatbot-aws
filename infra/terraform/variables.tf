@@ -33,3 +33,13 @@ variable "bedrock_region" {
   default     = "us-east-1"
   description = "The AWS region for Bedrock"
 }
+variable "orchestrator_runtime" {
+  type        = string
+  default     = "python"
+  description = "The version of the orchestrator Lambda: python (infra/lambdas/orchestrator/app.py) or telvax (telvax/)"
+
+  validation {
+    condition     = contains(["python", "telvax"], var.orchestrator_runtime)
+    error_message = "orchestrator_runtime must be python or telvax."
+  }
+}

@@ -1,0 +1,60 @@
+# Stand-ins for the tests: the environment of the function, and an HTTP client whose answers the test chooses. Each
+# request is kept (its URL and headers) so a test can look at what was sent.
+from std.http.client import HttpResponse
+
+let ENV: Map[Text, Text] = std.map.new()
+let SENT_URLS: List[Text] = []
+let SENT_HEADERS: List[Map[Text, Text]] = []
+let SENT_BODIES: List[Text] = []
+let ANSWERS: List[Result[HttpResponse, Text]] = []
+# One item per answer given: its length is the position of the next answer.
+let GIVEN: List[Int] = []
+
+fn empty_list[T](xs: List[T]):
+    while not xs.is_empty():
+        xs.pop()
+
+fn env(name: Text) -> Text?:
+    ENV.get(name)
+
+# The environment of the Python tests (conftest.py): an AppSync URL and an API key.
+fn setup(extra: List[(Text, Text)]):
+    std.test.reset_mocks()
+    for k in ENV.keys():
+        ENV.remove(k)
+    empty_list(SENT_URLS)
+    empty_list(SENT_HEADERS)
+    empty_list(SENT_BODIES)
+    empty_list(ANSWERS)
+    empty_list(GIVEN)
+    ENV.insert("APPSYNC_URL", "https://example.appsync-api.us-east-1.amazonaws.com/graphql")
+    ENV.insert("APPSYNC_API_KEY", "test-api-key")
+    ENV.insert("AWS_EC2_METADATA_DISABLED", "true")
+    for (k, v) in extra:
+        ENV.insert(k, v)
+    std.test.mock("std.env.get", (name: Text) => env(name))
+    std.test.mock("std.http.client.post", (url: Text, body: Text, headers: Map[Text, Text]) => record(url, body, headers))
+
+# The next answers of the client, in order.
+fn answers(list: List[Result[HttpResponse, Text]]):
+    for a in list:
+        ANSWERS.push(a)
+
+fn json(status: Int, body: Text) -> Result[HttpResponse, Text]:
+    Ok(HttpResponse.new(status, body, {}))
+
+fn record(url: Text, body: Text, headers: Map[Text, Text]) -> Result[HttpResponse, Text]:
+    SENT_URLS.push(url)
+    SENT_HEADERS.push(headers)
+    SENT_BODIES.push(body)
+    let i = std.math.to_int(GIVEN.len())
+    GIVEN.push(i)
+    ANSWERS.get(i).unwrap_or(Err("no answer was set for this request"))
+
+# The message of an error, or "" for a value.
+fn error_of[T](r: Result[T, Text]) -> Text:
+    match r:
+        case Ok(_):
+            ""
+        case Err(e):
+            e

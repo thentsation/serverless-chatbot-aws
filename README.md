@@ -65,7 +65,37 @@ This project implements a fully serverless chatbot solution using AWS services, 
 - **Monitoring**: CloudWatch logs and metrics
 - **CI/CD**: ECR for container management
 
-### Development Tools
+### Telvax version
+
+`telvax/` has the orchestrator Lambda (`infra/lambdas/orchestrator/app.py`) written in
+[Telvax](https://github.com/telvax/telvax), with the same behaviour:
+* the chat history from AppSync and the answer saved back (`addAssistantMessage`, which triggers the subscription of
+  the page), with the API key or, without one, signed with SigV4;
+* the request body of each Bedrock model family (Claude, Nova, Titan), `InvokeModel` signed with SigV4 by the
+  [`aws`](https://github.com/telvax/aws) package (the credentials of the function: environment, shared file, container or
+  instance), and the text of the answer;
+* the same answers to AppSync (`success`, `assistantMessage`, the `skip` and `trigger_subscription` actions, the
+  Portuguese error messages), and no key or token in the logs.
+
+AppSync, Cognito, DynamoDB and Terraform do not change. The function is an image either way; `orchestrator_runtime`
+chooses which one `docker-upload.sh` builds and pushes:
+
+```sh
+terraform -chdir=infra/terraform apply -var orchestrator_runtime=telvax   # python (the default) or telvax
+```
+
+The Telvax image (`infra/lambdas/orchestrator/telvax.Dockerfile`) runs the function behind the AWS Lambda Web Adapter:
+each AppSync invocation arrives as `POST /events` and the answer goes back as the result. The tests
+(`telvax/src/*_test.tvx`, the cases of `tests/test_app.py`) answer for Bedrock and AppSync with stand-ins, so they never
+call an AWS account.
+
+```sh
+cd telvax
+tvpm install
+for f in src/*_test.tvx; do telvax test "$f"; done
+```
+
+## Development Tools
 - **Testing Scripts**: Node.js GraphQL clients for API testing
 - **Build Automation**: Makefile for Terraform operations
 - **Environment Management**: Python virtual environments

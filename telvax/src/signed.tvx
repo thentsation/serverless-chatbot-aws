@@ -1,0 +1,26 @@
+# A POST of a JSON body to an AWS service, signed with SigV4 and the credentials of the function (the chain of the
+# `aws` package: the environment, the shared file, the container or the instance).
+from std.http.client import HttpResponse
+from aws.sigv4 import Request, sign, sha256_hex, uri_encode
+from aws.credentials import load
+
+# The host and the path of an https URL.
+fn host_and_path(url: Text) -> Result[(Text, Text), Text]:
+    let scheme = "https://"
+    if not url.starts_with(scheme):
+        return Err(f"not an https URL: {url}")
+    let rest = url.slice(std.math.to_int(scheme.len()), std.math.to_int(url.len()))
+    let slash = std.math.to_int(rest.find("/").unwrap_or(rest.len()))
+    let path = rest.slice(slash, std.math.to_int(rest.len()))
+    Ok((rest.slice(0, slash), "/" if path.is_empty() else path))
+
+# Sends `body` to `https://<host><path>` (the path not encoded yet), signed for `service` in `region`.
+fn post_signed(host: Text, path: Text, body: Text, service: Text, region: Text) -> Result[HttpResponse, Text]:
+    let creds = load()?
+    let headers: Map[Text, Text] = std.map.new()
+    headers.insert("content-type", "application/json")
+    headers.insert("accept", "application/json")
+    headers.insert("host", host)
+    let req = Request(method: "POST", host: host, path: path, query: std.map.new(), headers: headers, payload_hash: sha256_hex(std.bytes.from_text(body)))
+    let signed = sign(req, creds, region, service, std.time.now())
+    std.http.client.post(f"https://{host}{uri_encode(path, True)}", body, signed)

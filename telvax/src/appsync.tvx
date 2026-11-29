@@ -1,0 +1,81 @@
+# AppSync: GraphQL requests with the API key, or signed with SigV4 when there is none; the chat history and the answer
+# saved back (which also triggers the subscription of the page).
+from std.json import Value
+from bedrock import Message
+from config import appsync_url, appsync_api_key, aws_region
+from signed import host_and_path, post_signed
+
+type GraphQL:
+    query: Text
+    variables: Map[Text, Value]
+
+# sign_and_post: the `data` of the answer; an answer with `errors` is an error with them. The URL is logged on a
+# failure, never the key.
+fn sign_and_post(url: Text, payload: GraphQL) -> Result[Value, Text]:
+    let body = std.json.stringify(payload)
+    let key = appsync_api_key()
+    var sent: Result[std.http.client.HttpResponse, Text] = Err("")
+    if not key.is_empty():
+        let headers: Map[Text, Text] = std.map.new()
+        headers.insert("content-type", "application/json")
+        headers.insert("accept", "application/json")
+        headers.insert("x-api-key", key)
+        sent = std.http.client.post(url, body, headers)
+    else:
+        let (host, path) = host_and_path(url)?
+        sent = post_signed(host, path, body, "appsync", aws_region())
+    match sent:
+        case Ok(resp):
+            let text = resp.text()?
+            let result: Result[Value, Text] = std.json.parse(text)
+            let v = result?
+            match v.get("errors"):
+                case Some(errors):
+                    let shown = std.json.stringify(errors)
+                    std.log.error(f"GraphQL errors: {shown}")
+                    return Err(f"GraphQL errors: {shown}")
+                case None:
+                    pass
+            Ok(v.get("data").unwrap_or(v))
+        case Err(e):
+            std.log.error(f"Error calling AppSync at {url}")
+            Err(e)
+
+fn text_value(t: Text) -> Value:
+    let v: Result[Value, Text] = std.json.parse(std.json.stringify(t))
+    v.unwrap()
+
+fn int_value(n: Int) -> Value:
+    let v: Result[Value, Text] = std.json.parse(f"{n}")
+    v.unwrap()
+
+let HISTORY_QUERY = "query GetMessages($chatId: ID!, $limit: Int) { listMessages(chatId: $chatId, limit: $limit) { items { role content createdAt } } }"
+
+let SAVE_MUTATION = "mutation AddAssistant($chatId: ID!, $content: String!) { addAssistantMessage(chatId: $chatId, content: $content) { id chatId userId role content createdAt } }"
+
+# The last 50 messages of a chat, as role and content.
+fn get_chat_history(chat_id: Text) -> Result[List[Message], Text]:
+    let variables: Map[Text, Value] = std.map.new()
+    variables.insert("chatId", text_value(chat_id))
+    variables.insert("limit", int_value(50))
+    let data = sign_and_post(appsync_url()?, GraphQL(query: HISTORY_QUERY, variables: variables))?
+    var out: List[Message] = []
+    match data.get("listMessages"):
+        case Some(list):
+            match list.get("items"):
+                case Some(items):
+                    for m in items.values():
+                        out.push(Message(role: m.get("role").and_then(r => r.as_text()).unwrap_or(""), content: m.get("content").and_then(c => c.as_text()).unwrap_or("")))
+                case None:
+                    pass
+        case None:
+            pass
+    Ok(out)
+
+# Saves the reply as a message of the assistant, and gives the message AppSync created (or None).
+fn save_assistant_message(chat_id: Text, content: Text) -> Result[Value?, Text]:
+    let variables: Map[Text, Value] = std.map.new()
+    variables.insert("chatId", text_value(chat_id))
+    variables.insert("content", text_value(content))
+    let data = sign_and_post(appsync_url()?, GraphQL(query: SAVE_MUTATION, variables: variables))?
+    Ok(data.get("addAssistantMessage"))

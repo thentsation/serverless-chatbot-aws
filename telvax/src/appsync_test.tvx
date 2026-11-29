@@ -1,0 +1,55 @@
+from std.json import Value
+from bedrock import Message
+from appsync import sign_and_post, get_chat_history, save_assistant_message, GraphQL
+from fake import setup, answers, json, error_of, SENT_HEADERS, SENT_URLS
+
+fn query() -> GraphQL:
+    GraphQL(query: "query", variables: std.map.new())
+
+fn url() -> Text:
+    "https://example.appsync-api.us-east-1.amazonaws.com/graphql"
+
+fn test_sign_and_post_uses_api_key_header_when_present():
+    setup([])
+    answers([json(200, "{\"data\": {\"ok\": true}}")])
+    let data = sign_and_post(url(), query()).unwrap()
+    assert_eq(std.json.stringify(data), "{\"ok\":true}")
+    assert_eq(SENT_HEADERS.get(0).unwrap().get("x-api-key"), Some("test-api-key"))
+
+fn test_sign_and_post_raises_on_graphql_errors():
+    setup([])
+    answers([json(200, "{\"errors\": [{\"message\": \"boom\"}]}")])
+    let e = sign_and_post(url(), query())
+    assert(e.is_err())
+    assert(error_of(e).contains("boom"))
+
+fn test_sign_and_post_signs_with_sigv4_when_no_api_key():
+    setup([("APPSYNC_API_KEY", ""), ("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE"), ("AWS_SECRET_ACCESS_KEY", "secret")])
+    answers([json(200, "{\"data\": {\"ok\": true}}")])
+    assert_eq(std.json.stringify(sign_and_post(url(), query()).unwrap()), "{\"ok\":true}")
+    let h = SENT_HEADERS.get(0).unwrap()
+    assert(h.get("authorization").unwrap_or("").starts_with("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/"))
+    assert(h.get("authorization").unwrap_or("").contains("/us-east-1/appsync/aws4_request"))
+    assert_eq(h.get("x-api-key"), None)
+
+fn test_sign_and_post_raises_without_credentials():
+    setup([("APPSYNC_API_KEY", "")])
+    let e = sign_and_post(url(), query())
+    assert(error_of(e).starts_with("no AWS credentials"))
+
+fn test_sign_and_post_reraises_network_errors():
+    setup([])
+    answers([Err("timed out")])
+    assert_eq(sign_and_post(url(), query()), Err("timed out"))
+
+fn test_get_chat_history_maps_role_and_content():
+    setup([])
+    answers([json(200, "{\"data\": {\"listMessages\": {\"items\": [{\"role\": \"user\", \"content\": \"hi\", \"createdAt\": \"t1\"}, {\"role\": \"assistant\", \"content\": \"hello\", \"createdAt\": \"t2\"}]}}}")])
+    assert_eq(get_chat_history("chat-1"), Ok([Message(role: "user", content: "hi"), Message(role: "assistant", content: "hello")]))
+    assert_eq(SENT_URLS.get(0).unwrap(), url())
+
+fn test_save_assistant_message_returns_created_message():
+    setup([])
+    answers([json(200, "{\"data\": {\"addAssistantMessage\": {\"id\": \"m1\", \"content\": \"hi\"}}}")])
+    let created = save_assistant_message("chat-1", "hi").unwrap().unwrap()
+    assert_eq(std.json.stringify(created), "{\"id\":\"m1\",\"content\":\"hi\"}")

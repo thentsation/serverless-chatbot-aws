@@ -1,0 +1,39 @@
+name: Telvax
+
+# The orchestrator in Telvax (telvax/): check, format and tests. Bedrock and AppSync are stand-ins in the tests;
+# nothing here calls an AWS account.
+on:
+  pull_request:
+    paths: ["telvax/**", ".github/workflows/telvax.yml"]
+  push:
+    branches: [main, feat/telvax]
+    paths: ["telvax/**", ".github/workflows/telvax.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: telvax
+    steps:
+      - uses: actions/checkout@v7
+      # std.json.Value and the mocks of std.http.client are in the `develop` branch of Telvax and not yet in a release.
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+      - name: Telvax from develop
+        run: cargo install --locked --git https://github.com/telvax/telvax --branch develop telvax_cli telvax_pkg
+      # The packages are published to the registry after Telvax 1.0.0 (telvax/telvax#390); until then a registry is
+      # made here from the repository of `aws`.
+      - name: A registry with aws
+        run: |
+          git clone -q --depth 1 https://github.com/telvax/aws "$RUNNER_TEMP/aws"
+          (cd "$RUNNER_TEMP/aws" && tvpm publish --registry "$RUNNER_TEMP/registry")
+          echo "TVPM_REGISTRY=$RUNNER_TEMP/registry" >> "$GITHUB_ENV"
+      - run: tvpm install
+      - name: Check, format and tests
+        run: |
+          for f in src/*.tvx; do telvax check "$f"; telvax fmt --check "$f"; done
+          for f in src/*_test.tvx; do telvax test "$f"; done

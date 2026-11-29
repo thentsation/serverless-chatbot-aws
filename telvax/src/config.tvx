@@ -1,0 +1,23 @@
+# The environment of the function, read when it is used (the Python reads it when the module is imported).
+
+fn env_or(name: Text, default: Text) -> Text:
+    let v = std.env.get(name).unwrap_or("")
+    default if v.is_empty() else v
+
+fn appsync_url() -> Result[Text, Text]:
+    let url = env_or("APPSYNC_URL", "")
+    if url.is_empty():
+        return Err("APPSYNC_URL is not set")
+    Ok(url)
+
+fn appsync_api_key() -> Text:
+    env_or("APPSYNC_API_KEY", "")
+
+fn aws_region() -> Text:
+    env_or("AWS_REGION", "us-east-1")
+
+fn bedrock_model() -> Text:
+    env_or("BEDROCK_MODEL", "amazon.nova-micro-v1:0")
+
+fn bedrock_region() -> Text:
+    env_or("BEDROCK_REGION", "us-east-1")

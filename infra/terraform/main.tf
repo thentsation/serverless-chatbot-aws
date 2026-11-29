@@ -35,6 +35,9 @@ module "ecr" {
   region        = var.region
   docker_script = "${path.root}/../lambdas/orchestrator/docker-upload.sh"
 
+  # python (app.py) or telvax (telvax/): which orchestrator the image has.
+  orchestrator_runtime = var.orchestrator_runtime
+
 }
 
 module "iam" {
