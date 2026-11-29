@@ -14,8 +14,17 @@ fn host_and_path(url: Text) -> Result[(Text, Text), Text]:
     let path = rest.slice(slash, std.math.to_int(rest.len()))
     Ok((rest.slice(0, slash), "/" if path.is_empty() else path))
 
+# The host (and port) of a URL: `http://127.0.0.1:9000/x` gives `127.0.0.1:9000`.
+fn host_of(url: Text) -> Text:
+    let rest = url.split("://").get(1).unwrap_or(url)
+    rest.split("/").get(0).unwrap_or(rest)
+
 # Sends `body` to `https://<host><path>` (the path not encoded yet), signed for `service` in `region`.
 fn post_signed(host: Text, path: Text, body: Text, service: Text, region: Text) -> Result[HttpResponse, Text]:
+    post_signed_to("https://" + host, host, path, body, service, region)
+
+# The same, to `base` (`https://host`, or another endpoint such as a local stand-in, `http://127.0.0.1:9000`).
+fn post_signed_to(base: Text, host: Text, path: Text, body: Text, service: Text, region: Text) -> Result[HttpResponse, Text]:
     let creds = load()?
     let headers: Map[Text, Text] = std.map.new()
     headers.insert("content-type", "application/json")
@@ -23,4 +32,4 @@ fn post_signed(host: Text, path: Text, body: Text, service: Text, region: Text) 
     headers.insert("host", host)
     let req = Request(method: "POST", host: host, path: path, query: std.map.new(), headers: headers, payload_hash: sha256_hex(std.bytes.from_text(body)))
     let signed = sign(req, creds, region, service, std.time.now())
-    std.http.client.post(f"https://{host}{uri_encode(path, True)}", body, signed)
+    std.http.client.post(f"{base}{uri_encode(path, True)}", body, signed)

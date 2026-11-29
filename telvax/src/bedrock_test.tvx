@@ -43,3 +43,9 @@ fn test_call_bedrock_invokes_the_right_model_and_parses_nova_output():
     assert_eq(SENT_URLS, ["https://bedrock-runtime.us-east-1.amazonaws.com/model/amazon.nova-micro-v1%3A0/invoke"])
     assert(SENT_HEADERS.get(0).unwrap().get("authorization").unwrap_or("").contains("/us-east-1/bedrock/aws4_request"))
     assert(SENT_BODIES.get(0).unwrap().contains("\"inferenceConfig\""))
+
+fn test_aws_endpoint_url_bedrock_runtime_points_bedrock_elsewhere():
+    setup([("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE"), ("AWS_SECRET_ACCESS_KEY", "secret"), ("AWS_ENDPOINT_URL_BEDROCK_RUNTIME", "http://127.0.0.1:9000")])
+    answers([json(200, "{\"output\": {\"message\": {\"content\": [{\"text\": \"oi\"}]}}}")])
+    assert_eq(call_bedrock([Message(role: "user", content: "hi")]), "oi")
+    assert_eq(SENT_URLS, ["http://127.0.0.1:9000/model/amazon.nova-micro-v1%3A0/invoke"])

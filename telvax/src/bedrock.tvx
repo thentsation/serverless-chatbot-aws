@@ -1,7 +1,7 @@
 # Bedrock: the request body of each model family (Claude, Nova, Titan), the text of its answer, and InvokeModel.
 from std.json import Value
 from config import bedrock_model, bedrock_region
-from signed import post_signed
+from signed import post_signed, post_signed_to, host_of
 
 type Message:
     role: Text
@@ -135,7 +135,15 @@ fn response_text(model: Text, body: Value) -> Text?:
 # InvokeModel: the body of the answer, or an error with the status and what Bedrock said.
 fn invoke(model: Text, body: Text) -> Result[Value, Text]:
     let region = bedrock_region()
-    let resp = post_signed(f"bedrock-runtime.{region}.amazonaws.com", f"/model/{model}/invoke", body, "bedrock", region)?
+    # AWS_ENDPOINT_URL_BEDROCK_RUNTIME, as the AWS SDKs read it, points Bedrock elsewhere (a local stand-in).
+    let endpoint = std.env.get("AWS_ENDPOINT_URL_BEDROCK_RUNTIME").unwrap_or("")
+    let path = f"/model/{model}/invoke"
+    var sent: Result[std.http.client.HttpResponse, Text] = Err("")
+    if endpoint.is_empty():
+        sent = post_signed(f"bedrock-runtime.{region}.amazonaws.com", path, body, "bedrock", region)
+    else:
+        sent = post_signed_to(endpoint, host_of(endpoint), path, body, "bedrock", region)
+    let resp = sent?
     let text = resp.text()?
     if not resp.ok():
         return Err(f"Bedrock answered {resp.status()}: {text}")
